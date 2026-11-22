@@ -1727,7 +1727,7 @@ models:
     test_datasets: []
 
   # The same with local-maximum seeding, the Dice loss and track entry features.
-  pyg-colliderml-pu200-v22-set-hits-crops-seedmax-dice-entry:
+  pyg-colliderml-pu200-v22-set-hits-crops-seedmax-dice-entry: &pyg_colliderml_pu200_v22_set_hits_crops_seedmax_dice_entry
     <<: *pyg_colliderml_pu200_v22_set_hits_crops
     architecture:
       <<: *pyg_colliderml_v20_set_hits_architecture
@@ -1736,3 +1736,15 @@ models:
         <<: *v20_set_hits_decoder
         calo_seed_local_max_radius: 0.02
         hit_grouping_dice_loss_weight: 2.0
+
+  # The same with the track capture loss, at half the Dice term at the start.
+  pyg-colliderml-pu200-v22-set-hits-crops-seedmax-dice-entry-capture:
+    <<: *pyg_colliderml_pu200_v22_set_hits_crops_seedmax_dice_entry
+    architecture:
+      <<: *pyg_colliderml_v20_set_hits_architecture
+      colliderml_track_entry_features: true
+      set_decoder:
+        <<: *v20_set_hits_decoder
+        calo_seed_local_max_radius: 0.02
+        hit_grouping_dice_loss_weight: 2.0
+        track_capture_loss_weight: 7.62

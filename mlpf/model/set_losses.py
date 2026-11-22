@@ -262,6 +262,7 @@ def set_mlpf_loss(
     hit_grouping_energy_weighted=False,
     hit_assignment_dice_cost=0.0,
     hit_grouping_dice_loss_weight=0.0,
+    track_capture_loss_weight=0.0,
     tracker_overlap_loss_weight=0.0,
     tracker_geometry_loss_weight=0.0,
     tracker_curvature_loss_weight=0.0,
@@ -363,6 +364,13 @@ def set_mlpf_loss(
         if hit_grouping_dice_loss_weight > 0:
             losses["HitDice"] = hit_grouping_dice_loss_weight * assignment_dice_loss(hit_grouping, batch, matches, hit_grouping_chunk_size)
             loss_opt = loss_opt + losses["HitDice"]
+        if track_capture_loss_weight > 0:
+            if seed_index is None:
+                raise ValueError("the track capture loss needs the decoder's seed_index")
+            capture, capture_energies = track_capture_loss(hit_grouping, batch, seed_index, hit_grouping_chunk_size, matches)
+            losses["TrackCapture"] = track_capture_loss_weight * capture
+            losses.update(capture_energies)
+            loss_opt = loss_opt + losses["TrackCapture"]
 
     if tracker_overlap_loss_weight > 0:
         if hit_grouping is None:
@@ -700,3 +708,80 @@ def event_consistency_loss(targets, predictions, target_mask):
     dp = ((pred_p * presence[..., None]).sum(1) - (truth_p * mask[..., None]).sum(1)) / p_scale[:, None]
     de = ((pred_e * presence).sum(1) - (truth_e * mask).sum(1)) / e_scale
     return F.smooth_l1_loss(dp, torch.zeros_like(dp)) + F.smooth_l1_loss(de, torch.zeros_like(de))
+
+
+def track_capture_loss(grouping, batch, seed_index, chunk_size=1024, matches=None):
+    """Energy share of calorimeter elements in track-seeded slots, for elements whose owner has no track-seeded slot.
+
+    An owner is hosted when it owns a track that seeds a slot. The loss is sum_h e_h q_h / sum_h e_h over the other owners'
+    elements, with q_h the element's summed share in track-seeded slots and e_h its energy (X column 5). The diagnostics
+    are per event in GeV: the hard-scatter and pileup parts of the numerator, the energy whose largest share is a
+    track-seeded slot (all and hard scatter) and, with matches, the energy whose largest share is the background (all and
+    hard scatter) and the hard-scatter energy whose largest share is the slot matched to its owner.
+    """
+    from mlpf.model.set_decoder import _assignment
+
+    hit_keys, slot_keys, background = grouping
+    pn_index, pu_index = Y_FEATURES.index("particle_number"), Y_FEATURES.index("ispu")
+
+    def chunk_sums(keys, slots, bg, energy, track_slot, pu):
+        q = (_assignment(keys, slots, bg) * track_slot[None, :]).sum(dim=1) * energy
+        return torch.stack([(q * (1.0 - pu)).sum(), (q * pu).sum()])
+
+    num, den = slot_keys.new_zeros((), dtype=torch.float32), slot_keys.new_zeros((), dtype=torch.float32)
+    diag = torch.zeros(7, dtype=torch.float32, device=slot_keys.device)
+    for event_idx in range(slot_keys.shape[0]):
+        mask = batch.mask[event_idx].bool()
+        x, y = batch.X[event_idx], batch.ytarget[event_idx]
+        seeds = seed_index[event_idx]
+        track_slot = (seeds >= 0) & (x[seeds.clamp_min(0), 0] == 1)
+        host_pn = y[seeds[track_slot], pn_index].long()
+        targets = batch.ytarget_set[event_idx, batch.target_mask[event_idx]]
+        t_pn, t_pu = targets[:, pn_index].long(), targets[:, pu_index].float()
+        calo = mask & (x[:, 0] == 2)
+        pn = y[calo, pn_index].long()
+        sorted_pn, order = t_pn.sort()
+        if not sorted_pn.numel():
+            continue
+        pos = torch.searchsorted(sorted_pn.contiguous(), pn.contiguous()).clamp_max(sorted_pn.numel() - 1)
+        eligible = (pn > 0) & (sorted_pn[pos] == pn) & ~torch.isin(pn, host_pn[host_pn > 0])
+        if not eligible.any():
+            continue
+        energy = x[calo, 5].float().clamp_min(0.0)[eligible]
+        pu = t_pu[order[pos[eligible]]].clamp(0.0, 1.0)
+        keys, bg, slots = hit_keys[event_idx][calo][eligible], background[event_idx][calo][eligible], slot_keys[event_idx]
+        own_slot = torch.full_like(pn, -1)
+        if matches is not None:
+            full = torch.full((x.shape[0],), -1, dtype=torch.long, device=x.device)
+            full[mask] = _grouping_targets(batch, event_idx, matches[event_idx], slots.shape[0])[0]
+            own_slot = full[calo]
+        own_slot = own_slot[eligible]
+        ts = track_slot.float()
+        chunks = (keys.split(chunk_size), bg.split(chunk_size), energy.split(chunk_size), pu.split(chunk_size), own_slot.split(chunk_size))
+        for k, b, e, u, o in zip(*chunks):
+            if torch.is_grad_enabled() and (k.requires_grad or slots.requires_grad or b.requires_grad):
+                part = checkpoint(chunk_sums, k, slots, b, e, ts, u, use_reentrant=True)
+            else:
+                part = chunk_sums(k, slots, b, e, ts, u)
+            num = num + part.sum()
+            diag[:2] += part.detach()
+            with torch.no_grad():
+                a = _assignment(k, slots, b)
+                winner = torch.cat([a, 1.0 - a.sum(dim=1, keepdim=True)], dim=1).argmax(dim=1)
+                hard = (winner < slots.shape[0]) & track_slot[winner.clamp_max(slots.shape[0] - 1)]
+                to_bg = winner == slots.shape[0]
+                diag[2:] += torch.stack(
+                    [
+                        (e * hard).sum(),
+                        (e * hard * (1.0 - u)).sum(),
+                        (e * to_bg).sum(),
+                        (e * to_bg * (1.0 - u)).sum(),
+                        (e * (winner == o) * (1.0 - u)).sum(),
+                    ]
+                )
+        den = den + energy.sum()
+    names = ["TrackCaptureSoftHSGeV", "TrackCaptureSoftPUGeV", "TrackCaptureHardGeV", "TrackCaptureHardHSGeV"]
+    if matches is not None:
+        names += ["TrackCaptureBgGeV", "TrackCaptureBgHSGeV", "TrackCaptureOwnSlotHSGeV"]
+    n = max(slot_keys.shape[0], 1)
+    return num / den.clamp_min(1e-9), {k: v / n for k, v in zip(names, diag)}
