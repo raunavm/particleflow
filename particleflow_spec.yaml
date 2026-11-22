@@ -1695,7 +1695,7 @@ models:
         hit_grouping_dice_loss_weight: 2.0
 
   # The same model on the PU200 v22 blocks, trained on (eta, phi) crops of each event with host-class targets.
-  pyg-colliderml-pu200-v22-set-hits-crops:
+  pyg-colliderml-pu200-v22-set-hits-crops: &pyg_colliderml_pu200_v22_set_hits_crops
     <<: *pyg_colliderml_pu0_v20_set_hits
     # batches of 2 events x 4 crops, in 4 micro-batches of 2 crops
     crop:
@@ -1725,3 +1725,14 @@ models:
             splits: ["e05500", "e06400"]
 
     test_datasets: []
+
+  # The same with local-maximum seeding, the Dice loss and track entry features.
+  pyg-colliderml-pu200-v22-set-hits-crops-seedmax-dice-entry:
+    <<: *pyg_colliderml_pu200_v22_set_hits_crops
+    architecture:
+      <<: *pyg_colliderml_v20_set_hits_architecture
+      colliderml_track_entry_features: true
+      set_decoder:
+        <<: *v20_set_hits_decoder
+        calo_seed_local_max_radius: 0.02
+        hit_grouping_dice_loss_weight: 2.0
