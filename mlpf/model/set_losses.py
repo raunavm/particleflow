@@ -263,6 +263,8 @@ def set_mlpf_loss(
     hit_assignment_dice_cost=0.0,
     hit_grouping_dice_loss_weight=0.0,
     track_capture_loss_weight=0.0,
+    layer_hit_groupings=(),
+    hit_grouping_layer_loss_weight=0.0,
     tracker_overlap_loss_weight=0.0,
     tracker_geometry_loss_weight=0.0,
     tracker_curvature_loss_weight=0.0,
@@ -349,16 +351,14 @@ def set_mlpf_loss(
         losses["UnmatchedTargetFraction"] = unmatched.float() / total.clamp_min(1)
 
     if hit_grouping is not None:
-        grouping_loss = hit_grouping_loss(
-            hit_grouping,
-            batch,
-            matches,
+        grouping_kwargs = dict(
             chunk_size=hit_grouping_chunk_size,
             background_weight=hit_grouping_background_weight,
             detector_balanced=hit_grouping_detector_balanced,
             tracker_particle_balanced=hit_grouping_tracker_particle_balanced,
             energy_weighted=hit_grouping_energy_weighted,
         )
+        grouping_loss = hit_grouping_loss(hit_grouping, batch, matches, **grouping_kwargs)
         losses["HitGrouping"] = hit_grouping_loss_weight * grouping_loss
         loss_opt = loss_opt + losses["HitGrouping"]
         if hit_grouping_dice_loss_weight > 0:
@@ -371,6 +371,8 @@ def set_mlpf_loss(
             losses["TrackCapture"] = track_capture_loss_weight * capture
             losses.update(capture_energies)
             loss_opt = loss_opt + losses["TrackCapture"]
+        weights = (hit_grouping_layer_loss_weight, hit_grouping_loss_weight, hit_grouping_dice_loss_weight)
+        loss_opt = layer_grouping_loss(losses, loss_opt, layer_hit_groupings, batch, matches, weights, grouping_kwargs)
 
     if tracker_overlap_loss_weight > 0:
         if hit_grouping is None:
@@ -785,3 +787,17 @@ def track_capture_loss(grouping, batch, seed_index, chunk_size=1024, matches=Non
         names += ["TrackCaptureBgGeV", "TrackCaptureBgHSGeV", "TrackCaptureOwnSlotHSGeV"]
     n = max(slot_keys.shape[0], 1)
     return num / den.clamp_min(1e-9), {k: v / n for k, v in zip(names, diag)}
+
+
+def layer_grouping_loss(losses, loss_opt, groupings, batch, matches, weights, grouping_kwargs):
+    """loss_opt plus weights[0] x the final layer's grouping and Dice terms (weights[1:]) on each earlier layer's assignment."""
+    layer_weight, grouping_weight, dice_weight = weights
+    if layer_weight <= 0 or not groupings:
+        return loss_opt
+    total = 0.0
+    for grouping in groupings:
+        total = total + grouping_weight * hit_grouping_loss(grouping, batch, matches, **grouping_kwargs)
+        if dice_weight > 0:
+            total = total + dice_weight * assignment_dice_loss(grouping, batch, matches, grouping_kwargs["chunk_size"])
+    losses["LayerAssignment"] = layer_weight * total
+    return loss_opt + losses["LayerAssignment"]

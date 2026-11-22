@@ -399,6 +399,8 @@ def _set_loss_kwargs(model_module, raw_predictions):
         "hit_assignment_dice_cost": config.hit_assignment_dice_cost,
         "hit_grouping_dice_loss_weight": config.hit_grouping_dice_loss_weight,
         "track_capture_loss_weight": config.track_capture_loss_weight,
+        "layer_hit_groupings": raw_predictions.layer_hit_groupings,
+        "hit_grouping_layer_loss_weight": config.hit_grouping_layer_loss_weight,
         "tracker_overlap_loss_weight": config.tracker_overlap_loss_weight,
         "tracker_geometry_loss_weight": config.tracker_geometry_loss_weight,
         "tracker_curvature_loss_weight": config.tracker_curvature_loss_weight,

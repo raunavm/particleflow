@@ -41,6 +41,8 @@ class ParticleSetDecoderOutput(Sequence[torch.Tensor]):
     predictions: PredictionTensors
     auxiliary_predictions: tuple[PredictionTensors, ...] = ()
     hit_grouping: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
+    # the final layer's assignment head applied after each earlier layer (hit_grouping_layer_loss_weight)
+    layer_hit_groupings: tuple[tuple[torch.Tensor, torch.Tensor, torch.Tensor], ...] = ()
     tracker_group_fit_valid: torch.Tensor | None = None
     # input-conditioned queries: [batch, slots] element that seeded each slot (-1 = none), and the energy-anchor slots
     seed_index: torch.Tensor | None = None
@@ -340,6 +342,7 @@ class ParticleSetDecoder(nn.Module):
         self.aggregate_grid_size = config.aggregate_grid_size
         self.use_auxiliary_losses = config.auxiliary_loss_weight > 0
         self.hit_grouping = config.hit_grouping
+        self.layer_grouping = config.hit_grouping_layer_loss_weight > 0
         self.hit_grouping_chunk_size = config.hit_grouping_chunk_size
         self.hit_grouping_dim = config.hit_grouping_dim
         self.hit_grouping_sparse = config.hit_grouping_sparse
@@ -974,7 +977,7 @@ class ParticleSetDecoder(nn.Module):
             slots = self.queries.expand(memory.shape[0], -1, -1)
             grouping = None
 
-        outputs = []
+        outputs, layer_groupings = [], []
         for layer_index, layer in enumerate(self.layers):
             if self.attention_mode == "sectorized":
                 slots = layer(
@@ -998,6 +1001,8 @@ class ParticleSetDecoder(nn.Module):
                 references = torch.stack([eta, torch.atan2(torch.sin(phi), torch.cos(phi))], dim=-1)
             is_final_layer = layer_index == len(self.layers) - 1
             hit_energy = readout = None
+            if self.layer_grouping and not is_final_layer:
+                layer_groupings.append(self._late_grouping(slots, memory))
             if is_final_layer and self.hit_grouping and self.hit_grouping_late:
                 grouping = self._late_grouping(slots, memory)
                 if self.hit_energy_readout:
@@ -1014,6 +1019,7 @@ class ParticleSetDecoder(nn.Module):
             predictions=outputs[-1],
             auxiliary_predictions=auxiliary_predictions,
             hit_grouping=grouping,
+            layer_hit_groupings=tuple(layer_groupings),
             tracker_group_fit_valid=tracker_fit_valid,
             seed_index=seed_index,
             is_anchor=is_anchor,

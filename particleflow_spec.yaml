@@ -1893,3 +1893,15 @@ models:
         calo_seed_local_max_radius: 0.02
         hit_grouping_dice_loss_weight: 2.0
         track_capture_loss_weight: 7.62
+
+  # The same as seedmax-dice-entry with the final layer's assignment loss also on each earlier decoder layer.
+  pyg-colliderml-pu200-v22-set-hits-crops-seedmax-dice-entry-layers:
+    <<: *pyg_colliderml_pu200_v22_set_hits_crops_seedmax_dice_entry
+    architecture:
+      <<: *pyg_colliderml_v20_set_hits_architecture
+      colliderml_track_entry_features: true
+      set_decoder:
+        <<: *v20_set_hits_decoder
+        calo_seed_local_max_radius: 0.02
+        hit_grouping_dice_loss_weight: 2.0
+        hit_grouping_layer_loss_weight: 0.25

@@ -1061,6 +1061,8 @@ class SetDecoderConfig(BaseModel):
     hit_grouping_dice_loss_weight: float = Field(default=0.0, ge=0.0)
     # loss: this weight x the energy share of calorimeter elements in track-seeded slots, for owners without a track slot
     track_capture_loss_weight: float = Field(default=0.0, ge=0.0)
+    # loss: this weight x the final layer's grouping and Dice terms on each earlier layer's assignment, with the final matching
+    hit_grouping_layer_loss_weight: float = Field(default=0.0, ge=0.0)
     # every track gets a slot (raises if the tracks exceed the tracker slots), and a batch raises if an event's
     # matchable targets exceed its seeded slots
     strict_seeding: bool = False
@@ -1120,6 +1122,8 @@ class SetDecoderConfig(BaseModel):
             raise ValueError("hit_grouping_energy_weighted cannot be combined with hit_grouping_detector_balanced")
         if self.hit_energy_readout and not self.hit_grouping_late:
             raise ValueError("hit_energy_readout requires hit_grouping_late")
+        if self.hit_grouping_layer_loss_weight and not self.hit_grouping_late:
+            raise ValueError("hit_grouping_layer_loss_weight requires hit_grouping_late")
         if self.hit_energy_readout_detach and not self.hit_energy_readout:
             raise ValueError("hit_energy_readout_detach requires hit_energy_readout")
         if self.hit_grouping_late and (self.hit_grouping_sparse or self.tracker_momentum_readout or self.tracker_group_readout):

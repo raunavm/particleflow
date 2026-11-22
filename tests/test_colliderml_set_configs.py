@@ -17,6 +17,7 @@ CONFIGS = [
     "pyg-colliderml-pu200-v22-set-hits-crops",
     "pyg-colliderml-pu200-v22-set-hits-crops-seedmax-dice-entry",
     "pyg-colliderml-pu200-v22-set-hits-crops-seedmax-dice-entry-capture",
+    "pyg-colliderml-pu200-v22-set-hits-crops-seedmax-dice-entry-layers",
 ]
 
 
@@ -37,6 +38,7 @@ def test_set_configs_build_and_take_a_cpu_step(name):
     assert (decoder.calo_seed_local_max_radius is not None) == ("seedmax" in name)
     assert config.model.colliderml_track_entry_features == ("entry" in name)
     assert (decoder.track_capture_loss_weight > 0) == name.endswith("capture")
+    assert (decoder.hit_grouping_layer_loss_weight > 0) == name.endswith("layers")
     MLPF(config)
 
     # flash attention has no CPU backend: the smoke runs the same model on math attention
