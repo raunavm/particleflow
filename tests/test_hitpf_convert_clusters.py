@@ -57,7 +57,19 @@ def test_the_five_fold_models_train_on_four_folds_and_test_on_the_fifth():
         m = models[f"pyg-cld-zuds-pandora-fold{k}"]
         train = m["train_datasets"]["physical"]["samples"][0]["splits"]
         assert sorted(train + m["test_datasets"][0]["splits"]) == ["1", "2", "3", "4", "5"] and m["test_datasets"][0]["splits"] == [str(k)]
-        assert m["validation_datasets"]["physical"]["samples"][0]["splits"][0] in train
+        assert m["validation_datasets"]["physical"]["samples"][0]["splits"] == [f + "v" for f in train]
+        assert {x["version"] for x in (m["train_datasets"]["physical"]["samples"][0], m["test_datasets"][0])} == {"1.1.0"}
+
+
+def test_each_fold_trains_without_its_last_five_files_which_validate(tmp_path):
+    from mlpf.heptfds.cld_pf_edm4hep.zuds_pandora_folds import fold_files
+
+    for i in range(60):
+        (tmp_path / f"pf_tree_{10000 + i}.parquet").touch()
+    for fold in range(5):
+        every, train, held = (fold_files(tmp_path, fold, part) for part in ("all", "train", "held_out"))
+        assert len(every) == 12 and train == every[:7] and held == every[7:] and not set(train) & set(held)
+    assert sorted(f for k in range(5) for f in fold_files(tmp_path, k)) == sorted(tmp_path.glob("*.parquet"))
 
 
 def test_a_file_with_events_as_fixed_size_lists_converts_event_by_event(tmp_path):
