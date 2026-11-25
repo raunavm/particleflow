@@ -2,11 +2,18 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
+import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "hitpf"))
 from convert_hits import convert_event, decode_type  # noqa: E402
 
-from mlpf.model.PFDataset import align_particle_numbers, gen_target_to_set  # noqa: E402
+from mlpf.conf import MLPFConfig  # noqa: E402
+from mlpf.model.mlpf import MLPF  # noqa: E402
+from mlpf.model.PFDataset import PFBatch, align_particle_numbers, gen_target_to_set  # noqa: E402
+from mlpf.model.training import model_step  # noqa: E402
+
+SPEC = str(Path(__file__).resolve().parents[1] / "particleflow_spec.yaml")
 
 
 def _event():
@@ -66,3 +73,35 @@ def test_builder_configs_split_train_and_validation(tmp_path):
     valid = config_files(tmp_path, "v")
     assert len(train) == 1900 and len(set(train)) == 1900 and [f.stem for f in valid] == [f"{i:04d}" for i in range(1900, 2000)]
     assert not set(train) & set(valid)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "pyg-cld-zuds-hits-set",
+        "pyg-cld-zuds-hits-set-b32",
+        "pyg-cld-zuds-hits-set-b32-long",
+        "pyg-cld-zuds-hits-set-b32-deep",
+        "pyg-cld-zuds-hits-set-b32-wide",
+    ],
+)
+def test_cld_configs_build(name):
+    config = MLPFConfig.from_spec(SPEC, name, "colliderml")
+    assert config.input_dim == 18 and config.model.colliderml_track_entry_from_columns and config.model.colliderml_saturation_gev == (None, None)
+    assert config.model.set_decoder.num_slots == 256 and config.gradient_accumulation_steps == 1
+    MLPF(config)
+
+
+def test_cld_model_takes_a_cpu_step_on_a_converted_event():
+    d = MLPFConfig.from_spec(SPEC, "pyg-cld-zuds-hits-set", "colliderml").model_dump()
+    # flash attention has no CPU backend
+    d["model"]["attention"] |= {"attention_type": "math", "use_jagged_attention": False}
+    torch.manual_seed(0)
+    model = MLPF(MLPFConfig.model_validate(d))
+    rec = convert_event(*_event(), {1: 40, 2: 44, 3: 14})
+    X = torch.as_tensor(np.concatenate([rec["X"], rec["X_time_layer"][:, 1:2]], 1))[None]
+    ytarget_set = torch.as_tensor(gen_target_to_set(rec["gen_target"]))[None]
+    batch = PFBatch(X=X, ytarget=torch.as_tensor(rec["ytarget"])[None], ytarget_set=ytarget_set, source_id=torch.zeros(1, dtype=torch.long))
+    total, _, _, _, _, _ = model_step(batch, model, None, {k: 1.0 for k in ("pt", "eta", "sin_phi", "cos_phi", "energy")})
+    assert torch.isfinite(total)
+    total.backward()

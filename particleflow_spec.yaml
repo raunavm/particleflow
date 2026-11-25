@@ -1829,7 +1829,7 @@ models:
         calo_seed_local_max_radius: 0.02
         hit_grouping_dice_loss_weight: 2.0
 
-  pyg-colliderml-pu0-v20-set-hits-seedmax-dice-entry:
+  pyg-colliderml-pu0-v20-set-hits-seedmax-dice-entry: &pyg_colliderml_pu0_v20_set_hits_seedmax_dice_entry
     <<: *pyg_colliderml_pu0_v20_set_hits
     architecture:
       <<: *pyg_colliderml_v20_set_hits_architecture
@@ -1838,6 +1838,102 @@ models:
         <<: *v20_set_hits_decoder
         calo_seed_local_max_radius: 0.02
         hit_grouping_dice_loss_weight: 2.0
+
+  # The same model on HitPF's CLD Z -> uds sample (scripts/hitpf/convert_hits.py), with the track entry point from the
+  # track state at the calorimeter, no saturation flags and 256 slots (scripts/hitpf/cld_settings.py). Batches of 8 in one pass.
+  pyg-cld-zuds-hits-set: &pyg_cld_zuds_hits_set
+    <<: *pyg_colliderml_pu0_v20_set_hits_seedmax_dice_entry
+    num_steps: 100000
+    gradient_accumulation_steps: 1
+    task_loss_weights:
+      calibration_steps: 100
+      epsilon: 1.0e-8
+      min_weight: 1.0e-2
+      max_weight: 1.0e3
+    architecture: &pyg_cld_zuds_hits_set_architecture
+      <<: *pyg_colliderml_v20_set_hits_architecture
+      colliderml_track_entry_features: true
+      colliderml_track_entry_from_columns: true
+      colliderml_saturation_gev: [null, null]
+      set_decoder:
+        <<: *v20_set_hits_decoder
+        calo_seed_local_max_radius: 0.02
+        hit_grouping_dice_loss_weight: 2.0
+        num_slots: 256
+
+    train_datasets:
+      physical:
+        batch_size: 8
+        samples:
+          - name: "cld_zuds_hitpf_hits_pf"
+            version: "1.0.0"
+            splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+
+    validation_datasets:
+      physical:
+        batch_size: 1
+        samples:
+          - name: "cld_zuds_hitpf_hits_pf"
+            version: "1.0.0"
+            splits: ["v"]
+
+    test_datasets:
+      - name: "cld_zuds_hitpf_hits_pf"
+        version: "1.0.0"
+        splits: ["e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "e10"]
+
+  # The same at batch 32, with the learning rate scaled by the square root of the batch ratio, over 10 epochs of the
+  # training files. Validation at batch 16.
+  pyg-cld-zuds-hits-set-b32: &pyg_cld_zuds_hits_set_b32
+    <<: *pyg_cld_zuds_hits_set
+    num_steps: 62500
+    hyperparameters:
+      batch_size: 32
+      lr: 0.0006
+
+    train_datasets:
+      physical:
+        batch_size: 32
+        samples:
+          - name: "cld_zuds_hitpf_hits_pf"
+            version: "1.0.0"
+            splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+
+    validation_datasets:
+      physical:
+        batch_size: 16
+        samples:
+          - name: "cld_zuds_hitpf_hits_pf"
+            version: "1.0.0"
+            splits: ["v"]
+
+  # 20 epochs
+  pyg-cld-zuds-hits-set-b32-long:
+    <<: *pyg_cld_zuds_hits_set_b32
+    num_steps: 125000
+
+  # Deeper and wider encoders
+  pyg-cld-zuds-hits-set-b32-deep:
+    <<: *pyg_cld_zuds_hits_set_b32
+    architecture:
+      <<: *pyg_cld_zuds_hits_set_architecture
+      attention:
+        attention_type: flash
+        num_convs: 6
+        head_dim: 16
+        num_heads: 16
+        use_jagged_attention: true
+
+  pyg-cld-zuds-hits-set-b32-wide:
+    <<: *pyg_cld_zuds_hits_set_b32
+    architecture:
+      <<: *pyg_cld_zuds_hits_set_architecture
+      attention:
+        attention_type: flash
+        num_convs: 4
+        head_dim: 32
+        num_heads: 16
+        use_jagged_attention: true
 
   # The same model on the PU200 v22 blocks, trained on (eta, phi) crops of each event with host-class targets.
   pyg-colliderml-pu200-v22-set-hits-crops: &pyg_colliderml_pu200_v22_set_hits_crops
