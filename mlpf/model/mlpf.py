@@ -1258,7 +1258,12 @@ class MLPF(nn.Module):
         if self.feature_bag is not None:
             self.input_dim = self.feature_bag.num_features
         self.scaled_inputs = (
-            ColliderMLInputFeatures(config.colliderml_data.use_layer, config.model.colliderml_track_entry_features)
+            ColliderMLInputFeatures(
+                config.colliderml_data.use_layer,
+                config.model.colliderml_track_entry_features,
+                config.model.colliderml_track_entry_from_columns,
+                config.model.colliderml_saturation_gev,
+            )
             if config.model.colliderml_input_features
             else None
         )

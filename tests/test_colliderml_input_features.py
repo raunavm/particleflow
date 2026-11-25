@@ -137,3 +137,17 @@ def test_entry_features_need_the_scaled_inputs():
     }
     with pytest.raises(ValueError, match="needs model.colliderml_input_features"):
         MLPFConfig.model_validate(d)
+
+
+def test_entry_from_track_columns_and_saturation_flags_off():
+    t = _track()
+    t[14], t[15], t[16] = 0.5, 1.0, 0.0  # entry at eta 0.5, phi pi/2
+    X = torch.tensor([[t, _calo(20.0)]])
+    helix = ColliderMLInputFeatures(track_entry=True)(X)
+    cols = ColliderMLInputFeatures(track_entry=True, entry_from_columns=True)(X)
+    off = ColliderMLInputFeatures(track_entry=True, entry_from_columns=True, saturation_gev=(None, None))(X)
+    n = ColliderMLInputFeatures.NUM_ENTRY
+    assert torch.allclose(cols[0, 0, -n : -n + 3], torch.tensor([0.5 / 3.0, 1.0, 0.0]), atol=1e-6)
+    assert torch.equal(cols[..., :-n], helix[..., :-n]) and torch.equal(cols[0, 1], helix[0, 1])
+    assert helix[0, 1, 19] == 1 and off[0, 1, 19] == 0
+    assert torch.equal(off[..., :19], cols[..., :19])

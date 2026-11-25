@@ -8,7 +8,8 @@ X_features still reach seeding, the heads and the element-type masks.
 
 With use_layer, X column 17 holds the calorimeter layer of the element, scaled by the number of layers of the
 calorimeter with more energy. With track_entry, the features end with the calorimeter entry direction of each track
-(calo_entry.calo_entry_eta_phi) and the own direction of each calorimeter element.
+(calo_entry.calo_entry_eta_phi, or track columns 14-16 with entry_from_columns) and the own direction of each calorimeter
+element. saturation_gev holds the ECAL clip and HCAL saturation thresholds of the two flags; None turns a flag off.
 """
 
 import math
@@ -33,9 +34,11 @@ class ColliderMLInputFeatures(nn.Module):
     NUM_BANDS = 8  # per coordinate: phi, eta, distance
     NUM_ENTRY = 3 + 2 * 2 * NUM_BANDS
 
-    def __init__(self, use_layer=False, track_entry=False):
+    def __init__(self, use_layer=False, track_entry=False, entry_from_columns=False, saturation_gev=(ECAL_CLIP_GEV, HCAL_SATURATION_GEV)):
         super().__init__()
         self.use_layer = bool(use_layer)
+        self.entry_from_columns = bool(entry_from_columns)
+        self.ecal_clip, self.hcal_high = (math.inf if t is None else float(t) for t in saturation_gev)
         self.num_entry = self.NUM_ENTRY if track_entry else 0
         self.num_output_features = self.NUM_BASE + int(self.use_layer) + 2 * 3 * self.NUM_BANDS + self.num_entry
         bands = 2.0 ** torch.arange(1, self.NUM_BANDS + 1, dtype=torch.float32)
@@ -52,8 +55,8 @@ class ColliderMLInputFeatures(nn.Module):
             radius = torch.linalg.vector_norm(x[..., 6:9], dim=-1) / 1000.0 * cal
             phi = torch.atan2(x[..., 3], x[..., 4])
             # HCAL cell saturation and ECAL endcap clipping
-            hcal_high = (x[..., 5] > HCAL_SATURATION_GEV) & (x[..., 11] > 0.5 * x[..., 5])
-            ecal_clip = (x[..., 5] >= ECAL_CLIP_GEV) & (x[..., 10] > 0.5 * x[..., 5])
+            hcal_high = (x[..., 5] > self.hcal_high) & (x[..., 11] > 0.5 * x[..., 5])
+            ecal_clip = (x[..., 5] >= self.ecal_clip) & (x[..., 10] > 0.5 * x[..., 5])
 
             def calo_or(c, t):
                 return cal * c + trk * t
@@ -90,8 +93,12 @@ class ColliderMLInputFeatures(nn.Module):
             )
             out = torch.cat([torch.stack(columns, dim=-1), torch.sin(angles), torch.cos(angles)], dim=-1)
             if self.num_entry:
-                # track columns 7, 10, 11 are z0, tanLambda, omega
-                e_eta, e_phi = calo_entry_eta_phi(phi, x[..., 7], x[..., 10], x[..., 11], *CALO_ENTRY_GEOMETRY_MM[Dataset.COLLIDERML.value])
+                if self.entry_from_columns:
+                    # track columns 14-16 are eta, sin phi, cos phi at the calorimeter
+                    e_eta, e_phi = x[..., 14], torch.atan2(x[..., 15], x[..., 16])
+                else:
+                    # track columns 7, 10, 11 are z0, tanLambda, omega
+                    e_eta, e_phi = calo_entry_eta_phi(phi, x[..., 7], x[..., 10], x[..., 11], *CALO_ENTRY_GEOMETRY_MM[Dataset.COLLIDERML.value])
                 e_eta, e_phi = torch.where(is_track, e_eta, x[..., 2]), torch.where(is_track, e_phi, phi)
                 e_angles = torch.cat([e_phi.unsqueeze(-1) * self.phi_freq, e_eta.unsqueeze(-1) * self.eta_freq], dim=-1)
                 entry = torch.stack([e_eta / 3.0, torch.sin(e_phi), torch.cos(e_phi)], dim=-1)

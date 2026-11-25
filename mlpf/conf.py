@@ -1161,6 +1161,10 @@ class ModelArchitectureConfig(BaseModel):
     colliderml_input_features: bool = False
     # appends each track's calorimeter entry direction to the scaled input features
     colliderml_track_entry_features: bool = False
+    # reads the track entry direction from track columns 14-16 instead of the helix
+    colliderml_track_entry_from_columns: bool = False
+    # ECAL clip and HCAL saturation thresholds of the input flags in GeV; None turns a flag off
+    colliderml_saturation_gev: Tuple[Optional[float], Optional[float]] = (9.68, 0.6)
 
     # Nested configs
     gnnlsh: Optional[GNNLSHConfig] = None
