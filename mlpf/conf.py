@@ -93,8 +93,8 @@ def dataset_source_id(dataset_name: str) -> int:
     return SOURCE_IDS["unknown"]
 
 
-# ColliderML v20/v22 pf datasets that carry gen_target, the targets of set output on them
-V20_SET_PF_DATASETS = ("colliderml_ttbar_pu0_v20_pf", "colliderml_ttbar_pu200_v22_pf_blocks")
+# pf datasets in the ColliderML v20/v22 layout that carry gen_target, the targets of set output on them
+V20_SET_PF_DATASETS = ("colliderml_ttbar_pu0_v20_pf", "colliderml_ttbar_pu200_v22_pf_blocks", "cld_zuds_hitpf_hits_pf")
 
 
 def dataset_input_type_id(dataset_name: str) -> int:
