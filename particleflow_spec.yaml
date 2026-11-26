@@ -1912,7 +1912,7 @@ models:
     <<: *pyg_cld_zuds_hits_set_b32
     num_steps: 125000
 
-  # Deeper and wider encoders
+  # Deeper and wider encoders, with the local maxima computed in the data loader
   pyg-cld-zuds-hits-set-b32-deep:
     <<: *pyg_cld_zuds_hits_set_b32
     architecture:
@@ -1923,6 +1923,12 @@ models:
         head_dim: 16
         num_heads: 16
         use_jagged_attention: true
+      set_decoder:
+        <<: *v20_set_hits_decoder
+        calo_seed_local_max_radius: 0.02
+        calo_seed_local_max_in_loader: true
+        hit_grouping_dice_loss_weight: 2.0
+        num_slots: 256
 
   pyg-cld-zuds-hits-set-b32-wide:
     <<: *pyg_cld_zuds_hits_set_b32
@@ -1934,6 +1940,12 @@ models:
         head_dim: 32
         num_heads: 16
         use_jagged_attention: true
+      set_decoder:
+        <<: *v20_set_hits_decoder
+        calo_seed_local_max_radius: 0.02
+        calo_seed_local_max_in_loader: true
+        hit_grouping_dice_loss_weight: 2.0
+        num_slots: 256
 
   # The same model on the PU200 v22 blocks, trained on (eta, phi) crops of each event with host-class targets.
   pyg-colliderml-pu200-v22-set-hits-crops: &pyg_colliderml_pu200_v22_set_hits_crops

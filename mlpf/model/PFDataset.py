@@ -14,6 +14,7 @@ import torch.utils.data
 from mlpf.logger import _logger
 from mlpf.conf import DatasetSamplerMode, MLPFConfig, OutputMode, Y_FEATURES, dataset_input_type_id, dataset_source_id
 from mlpf.model.crops import choose_crops, crop_record, n_crops, positions
+from mlpf.model.seeding import local_max
 
 
 # https://github.com/pytorch/pytorch/issues/11201#issuecomment-895047235
@@ -490,6 +491,7 @@ class PFBatch:
         self.elem_interior = kwargs.get("elem_interior", None)  # crops: 1 = interior element, 0 = guard or padding
         self.event_id = kwargs.get("event_id", None)
         self.crop_id = kwargs.get("crop_id", None)
+        self.calo_seed_max = kwargs.get("calo_seed_max", None)  # set decoder local maxima computed in the loader
         self.mask = self.X[:, :, 0] != 0
         self.target_mask = self.ytarget_set[:, :, 0] != 0 if self.ytarget_set is not None else None
 
@@ -503,10 +505,11 @@ class PFBatch:
 
 # pads items with variable lengths (seq_len1, seq_len2, ...) to [batch, max(seq_len), ...]
 class Collater:
-    def __init__(self, per_particle_keys_to_get, per_event_keys_to_get, **kwargs):
+    def __init__(self, per_particle_keys_to_get, per_event_keys_to_get, seed_radius=None, **kwargs):
         super(Collater, self).__init__(**kwargs)
         self.per_particle_keys_to_get = per_particle_keys_to_get  # these quantities are a variable-length tensor per each event
         self.per_event_keys_to_get = per_event_keys_to_get  # these quantities are one value (scalar) per event
+        self.seed_radius = seed_radius  # if set, add calo_seed_max: the local maxima of each event's calorimeter elements
 
     def __call__(self, inputs):
         ret = {}
@@ -525,6 +528,13 @@ class Collater:
             if not all(key_to_get in inp for inp in inputs):
                 continue
             ret[key_to_get] = torch.stack([torch.as_tensor(inp[key_to_get]) for inp in inputs])
+
+        if self.seed_radius is not None:
+            maxima = []
+            for inp in inputs:
+                X = torch.as_tensor(inp["X"], dtype=torch.float32).double().numpy()  # the float32 X the forward sees
+                maxima.append(torch.from_numpy(local_max(X, X[:, 0] == 2, self.seed_radius)))
+            ret["calo_seed_max"] = torch.nn.utils.rnn.pad_sequence(maxima, batch_first=True)
         return PFBatch(**ret)
 
 
@@ -1091,6 +1101,8 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
             if config.crop.enabled:
                 per_particle_keys.append("elem_interior")
                 per_event_keys += ["event_id", "crop_id"]
+            set_decoder = config.model.set_decoder
+            seed_radius = set_decoder.calo_seed_local_max_radius if set_decoder is not None and set_decoder.calo_seed_local_max_in_loader else None
             loader_generator = torch.Generator()
             rank_index = int(rank) if isinstance(rank, int) else 0
             split_offset = 0 if split == "train" else 1000
@@ -1107,7 +1119,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
             loader = torch.utils.data.DataLoader(
                 dataset,
                 batch_size=batch_size,
-                collate_fn=Collater(per_particle_keys, per_event_keys),
+                collate_fn=Collater(per_particle_keys, per_event_keys, seed_radius),
                 sampler=sampler,
                 num_workers=config.num_workers,
                 # Training uses fixed-size batches, but a bounded validation

@@ -527,14 +527,17 @@ class ParticleSetDecoder(nn.Module):
         if anchor_guard is not None:
             anchor_guard[event_idx, anchor_slots] = ~anchor_interior[order]
 
-    def _calo_seeds(self, input_features, scores, calorimeter, candidates, count, interior):
-        """Calorimeter seeds: the top proposal scores, or with calo_seed_local_max_radius the local maxima first."""
+    def _calo_seeds(self, input_features, scores, calorimeter, candidates, count, interior, maxima=None):
+        """Calorimeter seeds: the top proposal scores, or with calo_seed_local_max_radius the local maxima first.
+        maxima: those local maxima if the loader computed them."""
         if self.calo_seed_local_max_radius is None:
             return self._take_ranked(scores, candidates, count, interior)
         if input_features.shape[-1] < 12:
             raise ValueError("calo_seed_local_max_radius needs raw input features through the HCAL energy (col 11)")
-        maxima = local_max(input_features.detach().double().cpu().numpy(), calorimeter.cpu().numpy(), self.calo_seed_local_max_radius)
-        first = self._take_ranked(scores, candidates & torch.from_numpy(maxima).to(candidates.device), count, interior)
+        if maxima is None:
+            maxima = local_max(input_features.detach().double().cpu().numpy(), calorimeter.cpu().numpy(), self.calo_seed_local_max_radius)
+            maxima = torch.from_numpy(maxima)
+        first = self._take_ranked(scores, candidates & maxima.to(candidates.device).bool(), count, interior)
         rest = candidates.clone()
         rest[first] = False
         return torch.cat([first, self._take_ranked(scores, rest, count - len(first), interior)])
@@ -624,7 +627,9 @@ class ParticleSetDecoder(nn.Module):
         representative[valid_indices[representative_position]] = True
         return summaries, cell_rank, representative
 
-    def _input_conditioned_queries(self, memory, memory_mask, input_features, elem_interior=None, crop_id=None, return_seeding=False):
+    def _input_conditioned_queries(
+        self, memory, memory_mask, input_features, elem_interior=None, crop_id=None, return_seeding=False, calo_seed_max=None
+    ):
         if input_features is None or input_features.shape[-1] < 6:
             raise ValueError("Input-conditioned set queries require raw input features through energy")
         if (self.proposal_mode == "grid-diverse" or self.use_aggregate_anchors) and input_features.shape[-1] < 9:
@@ -676,7 +681,8 @@ class ParticleSetDecoder(nn.Module):
             chosen_mask[tracker_indices] = True
             calo_slots = self.num_slots - len(tracker_indices)
             calo_candidates = calorimeter & proposal_candidates & ~chosen_mask
-            calo_indices = self._calo_seeds(input_features[event_idx], proposal_scores, calorimeter, calo_candidates, calo_slots, interior)
+            maxima = calo_seed_max[event_idx] if calo_seed_max is not None else None
+            calo_indices = self._calo_seeds(input_features[event_idx], proposal_scores, calorimeter, calo_candidates, calo_slots, interior, maxima)
             chosen_mask[calo_indices] = True
             selected = torch.cat([tracker_indices, calo_indices])
 
@@ -929,9 +935,10 @@ class ParticleSetDecoder(nn.Module):
             )
         return slots, (hit_keys, slot_keys, background), tracker_geometry, tracker_summary
 
-    def forward(self, memory, memory_mask, input_features=None, elem_interior=None, crop_id=None):
+    def forward(self, memory, memory_mask, input_features=None, elem_interior=None, crop_id=None, calo_seed_max=None):
         """elem_interior: optional [batch, elements] crop-interior mask, whose seeds are ranked first; crop_id: optional
-        [batch] crop of each entry, which places the energy anchors."""
+        [batch] crop of each entry, which places the energy anchors; calo_seed_max: optional [batch, elements] local
+        maxima from the loader, used instead of computing them here."""
         memory_mask = memory_mask.bool()
         references = reference_mask = memory_positions = None
         scale_anchors = scale_anchor_mask = None
@@ -941,7 +948,7 @@ class ParticleSetDecoder(nn.Module):
         seed_index = is_anchor = anchor_guard = None
         if self.query_init == "input-conditioned":
             slots, references, reference_mask, scale_anchors, scale_anchor_mask, seeding = self._input_conditioned_queries(
-                memory, memory_mask, input_features, elem_interior, crop_id, return_seeding=True
+                memory, memory_mask, input_features, elem_interior, crop_id, return_seeding=True, calo_seed_max=calo_seed_max
             )
             seed_index, is_anchor, anchor_guard = seeding
             grouping = None

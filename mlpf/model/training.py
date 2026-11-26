@@ -573,10 +573,13 @@ def _current_step_memory_summary(diagnostics):
 
 
 def _forward(model, batch):
-    """The model on a batch; crops also pass their interior mask and crop ids."""
-    if getattr(batch, "elem_interior", None) is None:
-        return model(batch.X, batch.mask, source_id=batch.source_id)
-    return model(batch.X, batch.mask, source_id=batch.source_id, elem_interior=batch.elem_interior, crop_id=batch.crop_id)
+    """The model on a batch; crops also pass their interior mask and crop ids, and the loader its local maxima."""
+    kwargs = {"source_id": batch.source_id}
+    if getattr(batch, "elem_interior", None) is not None:
+        kwargs |= {"elem_interior": batch.elem_interior, "crop_id": batch.crop_id}
+    if getattr(batch, "calo_seed_max", None) is not None:
+        kwargs["calo_seed_max"] = batch.calo_seed_max
+    return model(batch.X, batch.mask, **kwargs)
 
 
 def model_step(batch, model, loss_fn, regression_weights):

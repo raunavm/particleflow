@@ -1937,10 +1937,11 @@ class MLPF(nn.Module):
         return self.regression_norm
 
     # @torch.compile
-    def forward(self, X_features, mask, source_id=None, elem_interior=None, crop_id=None):
-        # elem_interior, crop_id: crop-interior mask per element and crop per entry, set output only
+    def forward(self, X_features, mask, source_id=None, elem_interior=None, crop_id=None, calo_seed_max=None):
+        # elem_interior, crop_id: crop-interior mask per element and crop per entry; calo_seed_max: local maxima from the loader
         if self.output_mode == OutputMode.SET:
-            return self.set_decoder(self.encode_backbone(X_features, mask, source_id=source_id), mask, X_features, elem_interior, crop_id)
+            memory = self.encode_backbone(X_features, mask, source_id=source_id)
+            return self.set_decoder(memory, mask, X_features, elem_interior, crop_id, calo_seed_max)
 
         X_features = self._engineer_input_features(X_features, mask)
         if self.use_split_backbone:

@@ -6,6 +6,8 @@ import pytest
 import torch
 
 from mlpf.conf import SetDecoderConfig
+from mlpf.model.PFDataset import Collater
+from mlpf.model.seeding import local_max
 from mlpf.model.set_decoder import ParticleSetDecoder
 from test_set_matching import loss, make_raw, make_targets
 
@@ -179,6 +181,28 @@ def test_local_max_seeds_fill_every_slot():
         assert (seeds >= 0).all() and len(set(seeds.tolist())) == 24
     with pytest.raises(ValueError, match="calo_seed_local_max_radius"):
         SetDecoderConfig(calo_seed_local_max_radius=0.02)
+
+
+def test_local_maxima_from_the_loader_give_the_same_seeds():
+    X, mask, memory = make_inputs(batch_size=2, num_elements=40, seed=3)
+    X[..., 2] = X[..., 2] * 0.05
+    X[..., 10] = torch.where(torch.arange(40) % 2 == 0, X[..., 5], 0.0)
+    X[..., 11] = torch.where(torch.arange(40) % 2 == 1, X[..., 5], 0.0)
+    X[1, 30:] = 0.0  # a shorter second event
+    mask = X[..., 0] != 0
+    batch = Collater(["X"], [], seed_radius=0.05)([{"X": X[b, mask[b]].numpy()} for b in range(2)])
+    assert torch.equal(batch.X, X)
+    for b in range(2):
+        n = int(mask[b].sum())
+        expected = local_max(X[b, :n].double().numpy(), X[b, :n, 0].numpy() == 2, 0.05)
+        assert np.array_equal(batch.calo_seed_max[b, :n].numpy(), expected) and not batch.calo_seed_max[b, n:].any()
+    decoder = build_decoder(num_slots=16, calo_seed_local_max_radius=0.05).eval()
+    old = decoder(memory, mask, X)
+    new = decoder(memory, mask, X, calo_seed_max=batch.calo_seed_max)
+    assert torch.equal(old.seed_index, new.seed_index)
+    assert all(torch.equal(a, b) for a, b in zip(old.predictions, new.predictions))
+    with pytest.raises(ValueError, match="calo_seed_local_max_in_loader"):
+        SetDecoderConfig(query_init="input-conditioned", calo_seed_local_max_in_loader=True)
 
 
 def test_no_pileup_head_by_default_and_outputs_stay_zero():

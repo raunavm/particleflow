@@ -89,6 +89,7 @@ def test_cld_configs_build(name):
     config = MLPFConfig.from_spec(SPEC, name, "colliderml")
     assert config.input_dim == 18 and config.model.colliderml_track_entry_from_columns and config.model.colliderml_saturation_gev == (None, None)
     assert config.model.set_decoder.num_slots == 256 and config.gradient_accumulation_steps == 1
+    assert config.model.set_decoder.calo_seed_local_max_in_loader == name.endswith(("deep", "wide"))
     MLPF(config)
 
 
